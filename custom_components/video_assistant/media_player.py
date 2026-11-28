@@ -28,6 +28,7 @@ from homeassistant.components.media_player import (
 )
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
@@ -367,15 +368,46 @@ async def async_setup_entry(hass: HomeAssistant, entry: VAConfigEntry,
     coordinator = entry.runtime_data.coordinator
     seen: set[int] = set()
 
+    def _prune(alive: set[int]) -> None:
+        """Borra entidades/dispositivos de players que ya no existen en VA
+        (p. ej. un duplicado DLNA dismiss'd): sin esto el fantasma queda
+        como «Despacho» unavailable para siempre en Ajustes."""
+        reg = er.async_get(hass)
+        entries = er.async_entries_for_config_entry(reg, entry.entry_id)
+        dead = [e for e in entries
+                if (m := re.fullmatch(rf"{entry.entry_id}-player-(\d+)",
+                                      e.unique_id or ""))
+                and int(m.group(1)) not in alive]
+        for ent in dead:
+            seen.discard(int(re.fullmatch(
+                rf"{entry.entry_id}-player-(\d+)", ent.unique_id).group(1)))
+            dev_id = ent.device_id
+            reg.async_remove(ent.entity_id)
+            dev_reg = dr.async_get(hass)
+            if dev_id and not any(
+                    o.device_id == dev_id
+                    for o in er.async_entries_for_config_entry(reg,
+                                                               entry.entry_id)
+                    if o.entity_id != ent.entity_id):
+                dev_reg.async_remove_device(dev_id)
+            _LOGGER.warning("VA: entidad huérfana %s eliminada", ent.entity_id)
+
     def _pending() -> list[VideoAssistantPlayer]:
         ents = []
+        if not coordinator.data:      # VA caído: no tocar nada, no sea que
+            return ents               # borremos todo por un corte de red
+        alive = set()
         for e in coordinator.data or []:
             pid = e.get("id")
+            if pid is None:
+                continue
+            alive.add(pid)
             # el reproductor «Web» es la propia SPA: no es un aparato de la casa
-            if pid is None or pid in seen or e.get("kind") == "browser":
+            if pid in seen or e.get("kind") == "browser":
                 continue
             seen.add(pid)
             ents.append(VideoAssistantPlayer(entry, coordinator, e))
+        _prune(alive)
         return ents
 
     async_add_entities(_pending())
