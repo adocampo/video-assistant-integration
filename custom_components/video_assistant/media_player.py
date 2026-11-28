@@ -258,6 +258,36 @@ class VideoAssistantPlayer(CoordinatorEntity[VACoordinator], MediaPlayerEntity):
         return self._data.get("title") or None
 
     @property
+    def media_content_type(self) -> str | None:
+        k = self._data.get("watch_kind")
+        return MediaType.MOVIE if k == "movie" else \
+            MediaType.EPISODE if k == "episode" else None
+
+    @property
+    def media_series_title(self) -> str | None:
+        return self._data.get("show") or None
+
+    @property
+    def media_season(self) -> int | None:
+        return self._data.get("season")
+
+    @property
+    def media_episode(self) -> int | None:
+        return self._data.get("ep")
+
+    async def async_get_media_image(self) -> tuple[bytes, str] | None:
+        """Carátula de lo que suena, vía el proxy de imágenes de VA (el
+        token Plex nunca sale del servidor)."""
+        d = self._data
+        thumb, lib = d.get("thumb"), d.get("lib_id")
+        if not thumb or not lib:
+            return None
+        try:
+            return await self._client.image(int(lib), thumb)
+        except (VAError, ValueError):
+            return None
+
+    @property
     def media_position(self) -> int | None:
         return self._data.get("position")
 
