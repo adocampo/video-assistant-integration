@@ -59,7 +59,10 @@ _STOPWORDS = {"el", "la", "los", "las", "del", "de", "en", "el", "un", "una",
 
 def _norm(text: str) -> str:
     text = unicodedata.normalize("NFKD", str(text).lower())
-    return "".join(c for c in text if not unicodedata.combining(c))
+    text = "".join(c for c in text if not unicodedata.combining(c))
+    # «Érase una vez... El cuerpo humano» debe casar con como lo dice nadie:
+    # la puntuación sobra («...», «:», «-») y los espacios se colapsan.
+    return " ".join("".join(c if c.isalnum() else " " for c in text).split())
 
 
 def _matches(name: str, query: str) -> bool:
@@ -91,27 +94,52 @@ def _va_client(hass: HomeAssistant):
     return None
 
 
-def _best_match(title: str, items: list[dict]) -> dict | None:
-    """Título dicho por el usuario → entrada de «Seguir viendo». Exacto >
-    contenido > palabras comunes; un solo suelto no basta («monos» suelto
-    podría colarse en cualquier sitio)."""
+def _name_score(q: str, q_tokens: set, name: str) -> int:
+    if not name:
+        return 0
+    if q == name:
+        return 4
+    if q in name or name in q:
+        return 3
+    if q_tokens and q_tokens <= set(name.split()):
+        return 2
+    return 0
+
+
+def _best_match(title: str, items: list[dict],
+                kind: str = "") -> dict | None:
+    """Título dicho por el usuario → entrada de «Seguir viendo».
+
+    En series el `title` de la fila es el del EPISODIO («Y llegamos al
+    final»), así que se puntúa también contra `show` («12 monos»), que es lo
+    que la gente dice. `kind` ("movie"/"episode") inclina la balanza cuando
+    el usuario especifica: «la serie 12 monos» no debe ganar la película.
+    Exacto > contenido > palabras comunes; empate gana la más reciente
+    (la lista ya viene ordenada)."""
     q = _norm(title)
     q_tokens = set(q.split())
     best, best_score = None, 0
     for it in items:
-        name = _norm(str(it.get("title") or ""))
-        n_tokens = set(name.split())
-        if q == name:
-            score = 4
-        elif q in name or name in q:
-            score = 3
-        elif q_tokens and q_tokens <= n_tokens:
-            score = 2
-        else:
-            score = 0
+        score = max(
+            _name_score(q, q_tokens, _norm(str(it.get("title") or ""))),
+            _name_score(q, q_tokens, _norm(str(it.get("show") or ""))),
+        )
+        if kind:
+            if it.get("kind") == kind:
+                score += 1
+            elif score:
+                score -= 1
         if score > best_score:
             best, best_score = it, score
     return best if best_score >= 2 else None
+
+
+def _row_label(entry: dict) -> str:
+    """Fila legable de «Seguir viendo»: las series se nombran por la serie
+    (su `title` es el del episodio, que a nadie le suena de nada)."""
+    if entry.get("kind") == "episode" and entry.get("show"):
+        return f"{entry['show']} ({entry.get('title')})"
+    return str(entry.get("title") or "?")
 
 
 def _resume_target(entry: dict) -> dict | None:
@@ -172,17 +200,24 @@ class ContinueTool(Tool):
     description = (
         "Resumes something already started, from Video Assistant's "
         "«Seguir viendo» (continue-watching) list, at the saved position — "
-        "for «continúa viendo Dune», «sigue con la peli de antes», «ponme por "
-        "donde iba con Dune». Pass title when the user names it; with no "
-        "title it continues the most recent entry. NOT for starting fresh "
-        "(use the media search) and NOT for un-pausing a paused video (use "
-        "the resume media tool)."
+        "for «continúa viendo Dune», «sigue con la peli de antes», "
+        "«continuemos viendo la serie X». Pass title as the user said it "
+        "(for a series, the SERIES name) and kind when they specify "
+        "(película/serie/episodio); with no title it continues the most "
+        "recent entry. NOT for starting fresh (use the media search) and "
+        "NOT for un-pausing a paused video (use the resume media tool)."
     )
     parameters = probatio.Schema(
         {
             probatio.Optional(
                 "title",
-                description="What to continue, as the user said it",
+                description="What to continue, as the user said it. For a "
+                            "series pass the SERIES name, not the episode",
+            ): cv.string,
+            probatio.Optional(
+                "kind",
+                description="'movie' or 'episode' — only when the user "
+                            "specifies («la serie X», «la peli Y»)",
             ): cv.string,
             probatio.Optional("player_name"): cv.string,
         }
@@ -212,13 +247,15 @@ class ContinueTool(Tool):
                 "success": False,
                 "error": "no hay nada empezado en «Seguir viendo»"})
         if title := args.get("title"):
-            entry = _best_match(title, items)
+            kind = str(args.get("kind") or "").lower()
+            entry = _best_match(title, items,
+                                kind if kind in ("movie", "episode") else "")
             if entry is None:
                 return ToolResult(data={
                     "success": False,
                     "error": f"«{title}» no está en «Seguir viendo»; en la "
-                             "fila hay: "
-                             + ", ".join(str(i.get("title")) for i in items[:8])})
+                             "fila hay: " + ", ".join(
+                                 _row_label(i) for i in items[:15])})
         else:
             entry = items[0]          # la lista ya viene por más reciente
         target = _resume_target(entry)
@@ -236,7 +273,7 @@ class ContinueTool(Tool):
         return ToolResult(data={
             "success": True,
             "player": state.attributes.get(ATTR_FRIENDLY_NAME),
-            "title": entry.get("title"),
+            "title": _row_label(entry),
             "kind": entry.get("kind"),
             "resumed_at": _mmss(start),
             "duration": _mmss(dur) if dur else None,
