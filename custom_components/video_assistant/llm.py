@@ -31,6 +31,7 @@ from homeassistant.const import (
     ATTR_SUPPORTED_FEATURES,
 )
 from homeassistant.core import HomeAssistant, State, callback
+from homeassistant.exceptions import HomeAssistantError, ServiceNotFound
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.llm import (
     LLM_API_ASSIST,
@@ -190,6 +191,87 @@ def _mmss(seconds: float) -> str:
     m, s = divmod(int(seconds), 60)
     h, m = divmod(m, 60)
     return f"{h}:{m:02d}:{s:02d}" if h else f"{m}:{s:02d}"
+
+
+def _player_json(hass: HomeAssistant, pid: int) -> dict | None:
+    """La ficha del player tal como la sirve VA (coordinator data): de ahí
+    salen pick_service/supports_pick."""
+    for entry in hass.config_entries.async_entries(DOMAIN):
+        rd = getattr(entry, "runtime_data", None)
+        if rd and rd.coordinator.data:
+            for p in rd.coordinator.data:
+                if p.get("id") == pid:
+                    return p
+    return None
+
+
+class PickTool(Tool):
+    """«Busca X en el panel» con varios candidatos: la lista va a la pantalla
+    y el usuario elige con el dedo (feature/vapick del aparato)."""
+
+    name = "video_assistant__pick"
+    title = "Pick video on screen"
+    description = (
+        "Shows a touchable list of search results ON the screen of a Video "
+        "Assistant display, so the user picks one with a finger and the "
+        "device plays it itself — for «busca Dune en el panel», «pon una peli "
+        "de monstruos en el salón» when several candidates are plausible and "
+        "the user did not say which one. With one clear match prefer playing "
+        "directly. Only screens that support it; if it fails, fall back to "
+        "searching and playing the best candidate yourself."
+    )
+    parameters = probatio.Schema(
+        {
+            probatio.Required(
+                "query",
+                description="What to search, as the user said it",
+            ): cv.string,
+            probatio.Optional("player_name"): cv.string,
+        }
+    )
+    annotations = ToolAnnotations(open_world=False)
+    integration = DOMAIN
+
+    @override
+    async def async_call(
+        self, hass: HomeAssistant, tool_input: ToolInput, llm_context: LLMContext
+    ) -> ToolResult:
+        args = {k: v for k, v in tool_input.tool_args.items()
+                if v not in (None, "")}
+        state, err = _pick_player(hass, llm_context, args)
+        if state is None:
+            return ToolResult(data={"success": False, "error": err})
+        pid = state.attributes.get("va_player_id")
+        player = _player_json(hass, int(pid)) if pid is not None else None
+        service = (player or {}).get("pick_service")
+        if not service:
+            return ToolResult(data={
+                "success": False,
+                "error": "esa pantalla no admite elegir con el dedo; busca "
+                         "y reproduce tú el mejor candidato"})
+        domain, _, svc = str(service).partition(".")
+        try:
+            resp = await hass.services.async_call(
+                domain, svc, {"q": str(args["query"])},
+                blocking=True, return_response=True,
+                context=llm_context.context,
+            )
+        except ServiceNotFound:
+            return ToolResult(data={
+                "success": False,
+                "error": "esa pantalla no admite elegir con el dedo; busca "
+                         "y reproduce tú el mejor candidato"})
+        except HomeAssistantError as ha_err:
+            return ToolResult(data={"success": False, "error": str(ha_err)})
+        results = (resp or {}).get("results") or \
+            (resp or {}).get("response", {}).get("results")
+        return ToolResult(data={
+            "success": True,
+            "player": state.attributes.get(ATTR_FRIENDLY_NAME),
+            "results": results,
+            "instruction": "Di que hay N resultados en la pantalla y que "
+                           "el usuario toque el que quiera; no elijas tú.",
+        })
 
 
 class ContinueTool(Tool):
@@ -397,7 +479,7 @@ def async_get_tools(
         return None
     if not players:
         return None
-    tools: list[Tool] = [StopTool(), ContinueTool()]
+    tools: list[Tool] = [StopTool(), ContinueTool(), PickTool()]
     if any(int(s.attributes.get(ATTR_SUPPORTED_FEATURES, 0))
            & MediaPlayerEntityFeature.SEEK for s in players):
         tools.append(SeekTool())

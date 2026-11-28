@@ -126,6 +126,16 @@ aporta las dos que faltan (`llm.py`, el mismo patrón que usa Music Assistant):
   homónimos («12 monos» peli vs serie). El error de no-encontrado lista las
   filas nombrando las series, que es como la gente las busca: «El arca» no
   está, pero al ver «The Ark (Experimento fallido)» el LLM reintenta solo.
+- **`video_assistant__pick`** — «busca X en el panel» con varios candidatos
+  plausibles: manda la búsqueda a la pantalla del Show (acción ESPHome
+  `show_pick` de la feature `vapick` del firmware techo5, rama
+  `video-search-pick`), el usuario **toca** la fila y el aparato se la
+  devuelve a VA por `/api/play` — HA no vuelve a participar. El servicio
+  sale en el JSON del player de VA como `pick_service`
+  (`supports_pick=True`); sin él (Spot, DLNA, firmware viejo) la tool falla
+  con «busca y reproduce tú el mejor candidato» y el LLM retrocede a la
+  pregunta. La acción ESPHome declara respuesta (`{"results": "N"}`) → hay
+  que llamarla con `return_response=True`.
 
 Ambas solo se publican si hay entidades de VA expuestas al asistente.
 
