@@ -120,7 +120,12 @@ aporta las dos que faltan (`llm.py`, el mismo patrón que usa Music Assistant):
   con lo último que dejé»: busca en «Seguir viendo» (`/api/watch/resume`,
   difuso por título; sin título gana la más reciente) y lanza por `/api/play`
   con `start=` de la posición guardada. Ojo: no confundir con reanudar un
-  vídeo pausado (eso es la intent nativa).
+  vídeo pausado (eso es la intent nativa). En series la fila guarda el
+  título del **episodio** en `title` y la serie en `show` — se puntúan los
+  dos, y el parámetro `kind` («la serie X» → episode) desempata cuando hay
+  homónimos («12 monos» peli vs serie). El error de no-encontrado lista las
+  filas nombrando las series, que es como la gente las busca: «El arca» no
+  está, pero al ver «The Ark (Experimento fallido)» el LLM reintenta solo.
 
 Ambas solo se publican si hay entidades de VA expuestas al asistente.
 
