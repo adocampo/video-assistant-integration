@@ -102,6 +102,28 @@ del player en VA (renombrar allí **antes** del alta; después, renombrar
 también la entidad en HA). Los media_player crudos del ESPHome (speakers)
 conviene desexponerlos a Assist para no sumar candidatos.
 
+## Control por voz: las tools de `llm.py`
+
+HA 2026.x da a los agentes LLM (Mephisto mediante) las intents de `media_player`
+como tools: pausa, reanudar, volumen, mute, siguiente/anterior y el par
+search/play. **No hay intent nativa de seek** y el stop tampoco llega al agente
+— «avanza 30 minutos» moría en un «no tengo forma de avanzar». La integración
+aporta las dos que faltan (`llm.py`, el mismo patrón que usa Music Assistant):
+
+- **`video_assistant__seek`** — `advance_seconds` (con signo: +avanza, −retrocede)
+  o `position_seconds` (absoluto). Resuelve la pantalla por nombre (tokens,
+  tolerante a «la pantalla del…»), y sin nombre elegida gana la única que tiene
+  vídeo vivo; salta contra `media_position` de la entidad y delega en
+  `media_player.media_seek` (el componente lo traduce al `start=` del proxy).
+- **`video_assistant__stop`** — parar de verdad; los nativos solo pausan.
+
+Ambas solo se publican si hay entidades de VA expuestas al asistente.
+
+Tras cualquier orden de transporte (pausa/reanudar/parar) el componente espera
+hasta 4 s a que el sensor del aparato asiente: si el agente lee el estado
+mientras aún está transitando, narra mentira («ya está pausada» sobre un
+vídeo vivo) y el lío se multiplica en las llamadas siguientes.
+
 ## Rarezas verificadas (2026-11-27/28, HA 2026.11)
 
 - **`search_media` es un servicio `return_response`**: por websocket hay que
@@ -120,6 +142,26 @@ conviene desexponerlos a Assist para no sumar candidatos.
   `options_domain:"conversation"` + `{"should_expose": false}`.
 - **Sin `turn_off`**: la entidad no lo declara — parar con
   `media_player.media_stop`.
+- **El seek se llama `media_player.media_seek` con campo `seek_position`**
+  (segundos). `media_player.seek` / `seek_time` no existen en 2026.x y el
+  error de validación solo lo ve el agente, que lo narra a su manera.
+- **Las constantes `ATTR_MEDIA_*` viven en `homeassistant.components.media_player`**,
+  no en `homeassistant.const`: importarlas mal revienta el import del platform
+  `llm.py` y el fallo es silencioso (el agente simplemente «no sabe hacer» la
+  cosa; el import fallido no aparece en el log normal — para depurar,
+  `docker exec homeassistant python -c "import sys; sys.path.insert(0,'/config');
+  import custom_components.X.llm"`).
+- **Los listeners del `DataUpdateCoordinator` se llaman sin argumentos**
+  (2026.x): un `def _on_update(_event)` lanza `TypeError` en cada refresco y
+  lo inunda el log — el listener de jugadores nuevos lo pagó.
+- **El log INFO de custom components no sale en `docker logs`** del container
+  HAOS-like: para depuración rápida usa `warning`.
+- **Renombrar un reproductor de MA en HA se propaga a VA**: `hadiscover` sigue
+  los renombrados de HA salvo `name ≠ ha_name` en el config del player. Al
+  renombrar MA a «Altavoz X», los players VA de esos aparatos arrastraban el
+  nombre y el DLNA liberó el hueco «Despacho» y apareció como player nuevo.
+  Arreglo: fijar nombre en VA (deja `ha_name` desalineado → intocable) y
+  dismiss del duplicado.
 - **El buscador de Plex es literal**: «Doce monos» no encuentra
   «12 monos» — la intent reproduce el primer resultado, así que si Plex no
   tiene coincidencias la intent responde «sin resultados» y Mephisto lo narra.

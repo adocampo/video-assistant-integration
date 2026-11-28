@@ -9,6 +9,7 @@ del póster para poder servirlo sin re-consultar nada.
 """
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import re
@@ -292,13 +293,13 @@ class VideoAssistantPlayer(CoordinatorEntity[VACoordinator], MediaPlayerEntity):
         await self.coordinator.async_request_refresh()
 
     async def async_media_stop(self) -> None:
-        await self._call(self._client.stop)
+        await self._call(self._client.stop, settle=MediaPlayerState.IDLE)
 
     async def async_media_pause(self) -> None:
-        await self._call(self._client.pause)
+        await self._call(self._client.pause, settle=MediaPlayerState.PAUSED)
 
     async def async_media_play(self) -> None:
-        await self._call(self._client.resume)
+        await self._call(self._client.resume, settle=MediaPlayerState.PLAYING)
 
     async def async_media_seek(self, position: float) -> None:
         await self._call(self._client.seek, int(position))
@@ -306,12 +307,22 @@ class VideoAssistantPlayer(CoordinatorEntity[VACoordinator], MediaPlayerEntity):
     async def async_set_volume_level(self, volume: float) -> None:
         await self._call(self._client.volume, float(volume))
 
-    async def _call(self, fn, *args) -> None:
+    async def _call(self, fn, *args, settle: MediaPlayerState | None = None) -> None:
         try:
             await fn(self._pid, *args)
         except VAError as err:
             raise HomeAssistantError(f"Video Assistant: {err}") from err
         await self.coordinator.async_request_refresh()
+        if settle:
+            # el aparato tarda un momento en reportar por su sensor: esperar
+            # a que el estado asiente (máx. 4 s) para que el agente de voz lea
+            # la verdad en su siguiente llamada — si no, «pausa» contesta
+            # «ya está pausada» sobre un estado viejo y hace de todo un lío
+            for _ in range(4):
+                await asyncio.sleep(1)
+                await self.coordinator.async_request_refresh()
+                if self.state == settle:
+                    break
 
     # --- búsqueda para Assist (HassMediaSearchAndPlay) ---
 
@@ -370,8 +381,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: VAConfigEntry,
     async_add_entities(_pending())
 
     @callback
-    def _new_players(_event) -> None:
+    def _new_players() -> None:
         # VA descubre aparatos de HA cada 2 min: aquí aparecen solos
+        # (ojo: los listeners del coordinator no reciben argumento alguno)
         if ents := _pending():
             async_add_entities(ents)
 
