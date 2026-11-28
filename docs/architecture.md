@@ -58,21 +58,32 @@ a sí misma como reproductor nuevo (bucle entidad→player→entidad).
    los aparatos.
 2. **Token de API**: VA → Ajustes → Tokens de API → crear (`vat_...`). Se usa
    como `Bearer` en todos los `/api/*`.
-3. **Instalar el componente**: copiar `custom_components/video_assistant/` en
-   el config de HA (o repo Marketplace cuando exista). Reiniciar HA.
+3. **Instalar la integración**: repo personalizado de Marketplace con la URL
+   de este repo (el marketplace nativo de 2026.x lee `hacs.json`), o copiar
+   `custom_components/video_assistant/` al config de HA a mano. Reiniciar HA.
 4. **Settings → Dispositivos y servicios → Añadir integración → Video
-   Assistant**: URL (`http://192.168.1.100:8099`) + token.
+   Assistant**: URL del servidor VA + token.
 5. **Nombres para la voz** — importante:
    - La entidad se llama como el aparato («Panel», «Despacho»…). Para «en el
      panel» funcione, la entidad del componente debe ser LA que responde a ese
-     nombre: desexponer a Assist los media_player crudos del ESPHome
-     (`media_player.techo5_panel_087f22`, `media_player.despacho`, el speaker
-     del Echo…) con websocket `config/entity_registry/update` +
-     `options_domain:"conversation"` `{"should_expose": false}`.
+     nombre: renombrar el **dispositivo** (ver rarezas: el `friendly_name` de
+     la entidad sale del dispositivo) y desexponer a Assist los media_player
+     crudos del ESPHome (speakers, DLNA) con websocket
+     `config/entity_registry/update` + `options_domain:"conversation"`
+     `{"should_expose": false}`.
    - Si dos entidades casan con el nombre, la intent falla por ambigüedad.
 6. **Probar por voz sin hablar** (contra Mephisto):
    `conversation/process` con `text: "pon la película 12 monos en el panel"`
    y el `agent_id` de la subentrada.
+
+## E2E real verificado (2026-11-28, HA 2026.11 de casa)
+
+Flow REST → 4 entidades (`Pantalla Panel`, `Pantalla Despacho`, `Pantalla
+Salón`, `Pantalla Intercom`); `search_media` «12 monos» → movie+tv_show con
+`va:plex:…`; `play_media` → el Panel reproduciendo con título/duración/
+posición/volumen; y la cadena de voz entera: `conversation/process` con
+Mephisto «pon la película 12 monos en la pantalla del despacho» →
+*«Poniendo 12 monos en la pantalla del despacho»* → Show reproduciendo.
 
 ## Nomenclatura recomendada (para usuarios, incluido este)
 
@@ -91,11 +102,24 @@ del player en VA (renombrar allí **antes** del alta; después, renombrar
 también la entidad en HA). Los media_player crudos del ESPHome (speakers)
 conviene desexponerlos a Assist para no sumar candidatos.
 
-## Rarezas verificadas (2026-11-27, HA 2026.11)
+## Rarezas verificadas (2026-11-27/28, HA 2026.11)
 
-- **`search_media` es un servicio `return_response`**: por websocket responde
-  en `result.response[entity_id].result`; por REST no lo pruebes (no devuelve
-  la respuesta del servicio).
+- **`search_media` es un servicio `return_response`**: por websocket hay que
+  mandar `"return_response": true` en el `call_service` (si no, «The action
+  requires responses and must be called with return_response=True») y
+  responde en `result.response[entity_id].result`; por REST no lo pruebes
+  (no devuelve la respuesta del servicio).
+- **Renombrar para la voz va por el DISPOSITIVO**: las entidades no traen
+  nombre propio — el `friendly_name` compone `dispositivo + entidad`—, así
+  que renombrar la entidad produce «Panel Pantalla Panel». Lo correcto:
+  `config/device_registry/update` con **`name_by_user`** (el campo `name` lo
+  rechaza: «not a valid option at 'name'») y limpiar el nombre de la entidad
+  con `config/entity_registry/update` + `"name": null`.
+- **`homeassistant.expose_entity` no existe como servicio llamable**
+  (2026.11): desexponer a Assist por `config/entity_registry/update` +
+  `options_domain:"conversation"` + `{"should_expose": false}`.
+- **Sin `turn_off`**: la entidad no lo declara — parar con
+  `media_player.media_stop`.
 - **El buscador de Plex es literal**: «Doce monos» no encuentra
   «12 monos» — la intent reproduce el primer resultado, así que si Plex no
   tiene coincidencias la intent responde «sin resultados» y Mephisto lo narra.
@@ -113,5 +137,5 @@ conviene desexponerlos a Assist para no sumar candidatos.
 
 - `media_source` propio (que «Video Assistant» salde en el Media browser con
   pósters, navegable por librerías) — la base de imágenes ya está hecha.
-- Repo Marketplace + OAuth2 con HA (hoy: PAT).
+- OAuth2 con HA (hoy: PAT). El repo Marketplace ya es este repo.
 - Ajustes por entidad (audio/subs por defecto al reproducir por voz).
