@@ -41,6 +41,7 @@ from homeassistant.helpers.llm import (
     ToolResult,
 )
 
+from .client import VAError
 from .const import DOMAIN
 
 _LOGGER = logging.getLogger(__name__)
@@ -82,6 +83,49 @@ def _va_players(hass: HomeAssistant, llm_context: LLMContext) -> list[State]:
             and async_should_expose(hass, llm_context.assistant, s.entity_id)]
 
 
+def _va_client(hass: HomeAssistant):
+    """El VAClient de la entrada: el mismo del coordinator, sin re-crear."""
+    for entry in hass.config_entries.async_entries(DOMAIN):
+        if rd := getattr(entry, "runtime_data", None):
+            return rd.client
+    return None
+
+
+def _best_match(title: str, items: list[dict]) -> dict | None:
+    """Título dicho por el usuario → entrada de «Seguir viendo». Exacto >
+    contenido > palabras comunes; un solo suelto no basta («monos» suelto
+    podría colarse en cualquier sitio)."""
+    q = _norm(title)
+    q_tokens = set(q.split())
+    best, best_score = None, 0
+    for it in items:
+        name = _norm(str(it.get("title") or ""))
+        n_tokens = set(name.split())
+        if q == name:
+            score = 4
+        elif q in name or name in q:
+            score = 3
+        elif q_tokens and q_tokens <= n_tokens:
+            score = 2
+        else:
+            score = 0
+        if score > best_score:
+            best, best_score = it, score
+    return best if best_score >= 2 else None
+
+
+def _resume_target(entry: dict) -> dict | None:
+    """Target de VA para una entrada de «Seguir viendo» (la forma que ya
+    usa play_media con los media_id `va:*`)."""
+    if entry.get("lib_id") and entry.get("rating_key"):
+        return {"kind": "plex", "lib_id": entry["lib_id"],
+                "rating_key": str(entry["rating_key"])}
+    if entry.get("src_id") and entry.get("path"):
+        return {"kind": "file", "src_id": entry["src_id"],
+                "path": entry["path"]}
+    return None
+
+
 def _pick_player(hass: HomeAssistant, llm_context: LLMContext,
                  args: dict[str, Any]) -> tuple[State | None, str | None]:
     """(estado, error): la entidad que pide la consulta, o un mensaje con las
@@ -118,6 +162,86 @@ def _mmss(seconds: float) -> str:
     m, s = divmod(int(seconds), 60)
     h, m = divmod(m, 60)
     return f"{h}:{m:02d}:{s:02d}" if h else f"{m}:{s:02d}"
+
+
+class ContinueTool(Tool):
+    """«Continúa viendo X»: reanuda una entrada de «Seguir viendo»."""
+
+    name = "video_assistant__continue_watching"
+    title = "Continue watching"
+    description = (
+        "Resumes something already started, from Video Assistant's "
+        "«Seguir viendo» (continue-watching) list, at the saved position — "
+        "for «continúa viendo Dune», «sigue con la peli de antes», «ponme por "
+        "donde iba con Dune». Pass title when the user names it; with no "
+        "title it continues the most recent entry. NOT for starting fresh "
+        "(use the media search) and NOT for un-pausing a paused video (use "
+        "the resume media tool)."
+    )
+    parameters = probatio.Schema(
+        {
+            probatio.Optional(
+                "title",
+                description="What to continue, as the user said it",
+            ): cv.string,
+            probatio.Optional("player_name"): cv.string,
+        }
+    )
+    annotations = ToolAnnotations(open_world=False)
+    integration = DOMAIN
+
+    @override
+    async def async_call(
+        self, hass: HomeAssistant, tool_input: ToolInput, llm_context: LLMContext
+    ) -> ToolResult:
+        args = {k: v for k, v in tool_input.tool_args.items()
+                if v not in (None, "")}
+        state, err = _pick_player(hass, llm_context, args)
+        if state is None:
+            return ToolResult(data={"success": False, "error": err})
+        client = _va_client(hass)
+        if client is None:
+            return ToolResult(data={"success": False,
+                                    "error": "Video Assistant no está listo"})
+        try:
+            items = await client.watch_list()
+        except VAError as va_err:
+            return ToolResult(data={"success": False, "error": str(va_err)})
+        if not items:
+            return ToolResult(data={
+                "success": False,
+                "error": "no hay nada empezado en «Seguir viendo»"})
+        if title := args.get("title"):
+            entry = _best_match(title, items)
+            if entry is None:
+                return ToolResult(data={
+                    "success": False,
+                    "error": f"«{title}» no está en «Seguir viendo»; en la "
+                             "fila hay: "
+                             + ", ".join(str(i.get("title")) for i in items[:8])})
+        else:
+            entry = items[0]          # la lista ya viene por más reciente
+        target = _resume_target(entry)
+        if target is None:
+            return ToolResult(data={
+                "success": False,
+                "error": "esa entrada de «Seguir viendo» no es reanudable por voz"})
+        start = int(entry.get("position") or 0)
+        try:
+            await client.play(int(state.attributes["va_player_id"]), target,
+                              start=start)
+        except VAError as va_err:
+            return ToolResult(data={"success": False, "error": str(va_err)})
+        dur = int(entry.get("duration") or 0)
+        return ToolResult(data={
+            "success": True,
+            "player": state.attributes.get(ATTR_FRIENDLY_NAME),
+            "title": entry.get("title"),
+            "kind": entry.get("kind"),
+            "resumed_at": _mmss(start),
+            "duration": _mmss(dur) if dur else None,
+            "instruction": "Di que sigues desde donde lo dejó, con el minuto.",
+        })
 
 
 class SeekTool(Tool):
@@ -236,7 +360,7 @@ def async_get_tools(
         return None
     if not players:
         return None
-    tools: list[Tool] = [StopTool()]
+    tools: list[Tool] = [StopTool(), ContinueTool()]
     if any(int(s.attributes.get(ATTR_SUPPORTED_FEATURES, 0))
            & MediaPlayerEntityFeature.SEEK for s in players):
         tools.append(SeekTool())

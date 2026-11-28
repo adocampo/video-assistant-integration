@@ -116,6 +116,11 @@ aporta las dos que faltan (`llm.py`, el mismo patrón que usa Music Assistant):
   vídeo vivo; salta contra `media_position` de la entidad y delega en
   `media_player.media_seek` (el componente lo traduce al `start=` del proxy).
 - **`video_assistant__stop`** — parar de verdad; los nativos solo pausan.
+- **`video_assistant__continue_watching`** — «continúa viendo Dune», «sigue
+  con lo último que dejé»: busca en «Seguir viendo» (`/api/watch/resume`,
+  difuso por título; sin título gana la más reciente) y lanza por `/api/play`
+  con `start=` de la posición guardada. Ojo: no confundir con reanudar un
+  vídeo pausado (eso es la intent nativa).
 
 Ambas solo se publican si hay entidades de VA expuestas al asistente.
 

@@ -3,7 +3,8 @@
 > La integración de Home Assistant para [Video Assistant](https://github.com/adocampo/video-assistant):
 > una entidad `media_player` por reproductor de VA, con la intent nativa de voz
 > **`HassMediaSearchAndPlay`** — «pon la película 12 monos en el panel» — y el
-> control completo (play/pausa/seek/volumen) sin abrir la web de VA.
+> control completo (play/pausa/seek/volumen/parar/«continúa viendo X») sin
+> abrir la web de VA.
 
 Igual que Music Assistant con la música: VA decide qué se reproduce y cómo
 (directo o transcode, audio por idioma, subtítulos), HA solo manda la orden al

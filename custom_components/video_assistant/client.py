@@ -93,6 +93,11 @@ class VAClient:
                                    timeout=TIMEOUT_SEARCH)
         return data.get("items", []) if isinstance(data, dict) else []
 
+    async def watch_list(self) -> list[dict]:
+        """Entradas de «Seguir viendo» (lo quedado a medias, por usuario)."""
+        data = await self._request("GET", "/api/watch/resume")
+        return data.get("items", []) if isinstance(data, dict) else []
+
     async def image(self, lib_id: int, path: str) -> tuple[bytes, str]:
         """Póster vía el proxy de VA (el token Plex nunca sale de aquí)."""
         try:
