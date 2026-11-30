@@ -263,6 +263,74 @@ def _player_json(hass: HomeAssistant, pid: int) -> dict | None:
     return None
 
 
+class TVTool(Tool):
+    """«Pon la 1»: canal de televisión en directo (IPTV)."""
+
+    name = "video_assistant__tv"
+    title = "Play TV channel"
+    description = (
+        "Plays a LIVE TV channel (IPTV/TDT) on a Video Assistant screen — "
+        "for «pon la 1», «pon antena 3 en el salón», «pon las noticias», "
+        "«pon la tele», «pon el canal de fútbol». The channel name is "
+        "matched loosely («la 1» finds «La 1»). This is the ONLY way to "
+        "play live TV: never use the media search or the on-screen picker "
+        "for channels. If the name is unknown the result lists the "
+        "available channels — offer them to the user."
+    )
+    parameters = probatio.Schema(
+        {
+            probatio.Optional(
+                "channel",
+                description="Channel as the user said it; empty = generic "
+                            "«pon la tele» (plays a default)",
+            ): cv.string,
+            probatio.Optional("player_name"): cv.string,
+        }
+    )
+    annotations = ToolAnnotations(open_world=False)
+    integration = DOMAIN
+
+    @override
+    async def async_call(
+        self, hass: HomeAssistant, tool_input: ToolInput, llm_context: LLMContext
+    ) -> ToolResult:
+        args = {k: v for k, v in tool_input.tool_args.items()
+                if v not in (None, "")}
+        state, err = _pick_player(hass, llm_context, args)
+        if state is None:
+            return ToolResult(data={"success": False, "error": err})
+        client = _va_client(hass)
+        if client is None:
+            return ToolResult(data={"success": False,
+                                    "error": "Video Assistant no está listo"})
+        name = str(args.get("channel") or "").strip()
+        try:
+            chans = await client.tv_channels(name)
+        except VAError as va_err:
+            return ToolResult(data={"success": False, "error": str(va_err)})
+        if not chans:
+            all_ch = await client.tv_channels("")
+            return ToolResult(data={
+                "success": False,
+                "error": f"«{name}» no es ningún canal; hay: "
+                         + ", ".join(str(c.get("title"))
+                                     for c in all_ch[:20])})
+        ch = chans[0]     # el servidor ya ordena por afinidad
+        try:
+            await client.play(int(state.attributes["va_player_id"]),
+                              {"kind": "darr", "src_id": ch["src_id"],
+                               "channel_id": ch["channel_id"]})
+        except VAError as va_err:
+            return ToolResult(data={"success": False, "error": str(va_err)})
+        return ToolResult(data={
+            "success": True,
+            "player": state.attributes.get(ATTR_FRIENDLY_NAME),
+            "channel": ch.get("title"),
+            "number": ch.get("number"),
+            "instruction": "Di que ponen el canal en la pantalla.",
+        })
+
+
 class PickTool(Tool):
     """«Busca X en el panel» con varios candidatos: la lista va a la pantalla
     y el usuario elige con el dedo (feature/vapick del aparato)."""
@@ -274,7 +342,8 @@ class PickTool(Tool):
         "Assistant display, so the user picks one with a finger and the "
         "device plays it itself — for «busca Dune en el panel», «pon una peli "
         "de monstruos en el salón» when several candidates are plausible and "
-        "the user did not say which one. With one clear match prefer playing "
+        "the user did not say which one. Movies and series only: for live TV "
+        "channels use the TV tool. With one clear match prefer playing "
         "directly. When the user does not name a screen, omit player_name: it "
         "automatically goes to the screen the user is talking to. Only "
         "screens that support it; if it fails, fall back to searching and "
@@ -539,7 +608,7 @@ def async_get_tools(
         return None
     if not players:
         return None
-    tools: list[Tool] = [StopTool(), ContinueTool(), PickTool()]
+    tools: list[Tool] = [StopTool(), ContinueTool(), TVTool(), PickTool()]
     if any(int(s.attributes.get(ATTR_SUPPORTED_FEATURES, 0))
            & MediaPlayerEntityFeature.SEEK for s in players):
         tools.append(SeekTool())

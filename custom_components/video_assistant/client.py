@@ -98,6 +98,12 @@ class VAClient:
         data = await self._request("GET", "/api/watch/resume")
         return data.get("items", []) if isinstance(data, dict) else []
 
+    async def tv_channels(self, query: str = "") -> list[dict]:
+        """Canales IPTV que casan con el nombre dicho por el usuario."""
+        data = await self._request("GET", "/api/tv/channels",
+                                   params={"q": query})
+        return data.get("items", []) if isinstance(data, dict) else []
+
     async def image(self, lib_id: int, path: str) -> tuple[bytes, str]:
         """Póster vía el proxy de VA (el token Plex nunca sale de aquí)."""
         try:
