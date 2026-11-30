@@ -2,25 +2,25 @@
   "config": {
     "step": {
       "user": {
-        "title": "Conectar con Video Assistant",
-        "description": "URL del servidor y token de API (se crea en Video Assistant → Ajustes → Tokens de API).",
+        "title": "Connect to Video Assistant",
+        "description": "Server URL and API token (created in Video Assistant → Settings → API tokens).",
         "data": {
-          "url": "URL del servidor",
-          "token": "Token de API"
+          "url": "Server URL",
+          "token": "API token"
         },
         "data_description": {
-          "url": "Por ejemplo http://192.168.1.100:8099",
-          "token": "Empieza por «vat_»"
+          "url": "For example http://192.168.1.100:8099",
+          "token": "Starts with «vat_»"
         }
       }
     },
     "error": {
-      "cannot_connect": "No se puede conectar con el servidor Video Assistant.",
-      "invalid_auth": "El token de API ha sido rechazado.",
-      "not_va": "Esa URL responde, pero no es un servidor Video Assistant."
+      "cannot_connect": "Could not connect to the Video Assistant server.",
+      "invalid_auth": "The API token was rejected.",
+      "not_va": "That URL responds, but it is not a Video Assistant server."
     },
     "abort": {
-      "already_configured": "Ese servidor ya está configurado."
+      "already_configured": "That server is already configured."
     }
   }
 }

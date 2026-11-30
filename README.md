@@ -1,74 +1,104 @@
-# Video Assistant — integración de Home Assistant
+# Video Assistant — Home Assistant integration
 
-> La integración de Home Assistant para [Video Assistant](https://github.com/adocampo/video-assistant):
-> una entidad `media_player` por reproductor de VA, con la intent nativa de voz
-> **`HassMediaSearchAndPlay`** — «pon la película 12 monos en el panel» — y el
-> control completo (play/pausa/seek/volumen/parar/«continúa viendo X») sin
-> abrir la web de VA.
+> The Home Assistant integration for [Video Assistant](https://github.com/adocampo/video-assistant):
+> one `media_player` entity per VA player, the native voice intent
+> **`HassMediaSearchAndPlay`** — "play the movie 12 Monkeys on the panel" —
+> full playback control (play/pause/seek/volume/stop/"continue watching X")
+> and a **touch picker** for ambiguous searches, all without opening the VA
+> web UI.
 
-Igual que Music Assistant con la música: VA decide qué se reproduce y cómo
-(directo o transcode, audio por idioma, subtítulos), HA solo manda la orden al
-aparato. Esta integración es un cliente de la API de VA — el servidor vive en
-[adocampo/video-assistant](https://github.com/adocampo/video-assistant).
+**This integration is a client — it does nothing on its own.** It requires a
+running [Video Assistant server](https://github.com/adocampo/video-assistant):
+the server is what knows your libraries, resolves streams and talks to the
+devices. No VA server, nothing here works.
 
-## Cómo encaja
+Just like Music Assistant does for music: VA decides what plays and how
+(direct play or transcode, audio language, subtitles), HA only relays the
+command to the device.
+
+## How it fits
 
 ```
-«pon la película X en el panel»
+"play the movie X on the panel"
   └─ Assist (Mephisto) → intent HassMediaSearchAndPlay {search_query: X, name: Panel}
        └─ entity.async_search_media() ──► VA GET /api/search?q=X
-            └─ primer resultado → entity.play_media(media_content_id)
-                 └─ VA POST /api/play ─► resuelve directo vs proxy
-                      └─ VA llama por websocket a esphome.panel_play_video
+            └─ first result → entity.play_media(media_content_id)
+                 └─ VA POST /api/play ─► resolves direct vs proxy
+                      └─ VA calls esphome.panel_play_video over websocket
 ```
 
-Una entidad por reproductor de VA (se descubren solos: HA manda, VA refleja —
-los aparatos nuevos de VA aparecen como entidades sin reiniciar). La entidad
-sabe de su aparato todo lo que VA reporta: estado, título, posición, volumen y
-qué soporta (pausa, seek, volumen) → las features de HA salen de ahí.
+One entity per VA player (auto-discovered: HA polls, VA mirrors — new VA
+devices show up as entities without a restart). The entity knows everything
+VA reports about its device: state, title, position, volume and capabilities
+(pause, seek, volume) → the HA supported features derive from that.
 
-## Instalación
+## Choosing with a finger (touch picker)
 
-### Repo personalizado (recomendado)
+"Search Dune on the panel" is ambiguous: Dune (2021), Dune: Part Two, Dune:
+Prophecy… Instead of the LLM picking one at random, the integration exposes a
+`video_assistant__pick` tool that sends the candidate list **to the screen
+itself**: the user taps a row and the device plays it on its own — HA is not
+involved in the choice.
 
-En HA 2026.x, **Ajustes → Dispositivos y servicios → Añadir integración →
-⋮ → Añadir repositorio personalizado** (o por websocket
-`marketplace/repositories/add`) con la URL de este repo. Luego buscar
-«Video Assistant» en la tienda e instalar.
+- One clear match → plays directly, as always. The picker never shows for a
+  single result.
+- Several plausible candidates → list on screen (poster + title + year or
+  `SxxExx`); tap to play, × to close, auto-closes after ~75 s with no touch.
+- You don't name a screen → the tool resolves it from the room the voice
+  command came from.
+- Screen without the feature (or with it disabled, or VA unreachable) → the
+  tool fails and the assistant says so out loud, then falls back to playing
+  the best candidate itself.
 
-### A mano
+## Tested hardware
 
-Copiar `custom_components/video_assistant/` dentro del `config/` de HA y
-reiniciar HA.
+Tested end to end with [techo5](https://github.com/adocampo/techo5) firmware
+on **techo5 Panel** and **techo5 Show 5** (Echo Show 5 2nd gen). The picker
+requires the techo5 `video-search-pick` feature; other VA players still get
+the regular search-and-play flow. Other screen types — or displays compatible
+with Home Assistant — may be tested and supported in the future.
 
-## Configuración
+## Installation
 
-**Ajustes → Dispositivos y servicios → Añadir integración → Video Assistant**:
+### Custom repository (recommended)
 
-| Campo | Qué poner |
+In HA 2026.x: **Settings → Devices & Services → Add Integration →
+⋮ → Add custom repository**, with this repo's URL. Then search
+"Video Assistant" in the store and install.
+
+### Manual
+
+Copy `custom_components/video_assistant/` into HA's `config/` folder and
+restart HA.
+
+## Configuration
+
+**Settings → Devices & Services → Add Integration → Video Assistant**:
+
+| Field | What to put |
 |---|---|
-| URL | La del servidor VA, p. ej. `http://192.168.1.100:8099` |
-| Token | Un token de API de VA (`vat_...`): VA → Ajustes → Tokens de API |
+| URL | The VA server URL, e.g. `http://192.168.1.100:8099` |
+| Token | A VA API token (`vat_...`): VA → Settings → API tokens |
 
-## Nombres para la voz
+## Names for the voice
 
-Un aparato con pantalla es dos cosas a la vez: altavoz (MA) y pantalla (VA).
-La intent resuelve «en el X» **por nombre**, y dos entidades válidas con el
-mismo nombre hacen fallar la intent por ambigüedad. Recomendación canónica:
-nombrar por **rol**:
+A device with a screen is two things at once: speaker (Music Assistant) and
+screen (Video Assistant). The intent resolves "on the X" **by name**, and two
+valid entities with the same name make the intent fail as ambiguous.
+Canonical recommendation: name by **role**:
 
-- entidades de VA → «Pantalla Despacho», «Pantalla Comedor»…
-- entidades de MA → «Altavoz Despacho», «Altavoz Habitación»…
+- VA entities → "Screen Study", "Screen Dining Room"…
+- MA entities → "Speaker Study", "Speaker Bedroom"…
 
-Y desexponer a Assist los `media_player` crudos del ESPHome (los speakers):
-para eso está esta integración.
+And unexpose the raw ESPHome `media_player`s (the speakers) from Assist:
+that is what this integration is for.
 
-## Documentación
+## Documentation
 
-- [`docs/architecture.md`](docs/architecture.md) — el `media_id` `va:*`, el
-  anti-bucle del descubrimiento, rarezas verificadas de HA 2026.x y puesta en
-  marcha completa.
+- [`docs/architecture.md`](docs/architecture.md) — the `va:*` `media_id`, the
+  anti-loop discovery, verified HA 2026.x quirks and full setup notes
+  (currently in Spanish).
 
-## Licencia
+## License
 
-MIT (por confirmar con el servidor).
+MIT
