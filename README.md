@@ -3,9 +3,9 @@
 > The Home Assistant integration for [Video Assistant](https://github.com/adocampo/video-assistant):
 > one `media_player` entity per VA player, the native voice intent
 > **`HassMediaSearchAndPlay`** — "play the movie 12 Monkeys on the panel" —
-> full playback control (play/pause/seek/volume/stop/"continue watching X")
-> and a **touch picker** for ambiguous searches, all without opening the VA
-> web UI.
+> full playback control (play/pause/seek/volume/stop/"continue watching X"),
+> **live TV** ("put channel 1 on"), and a **touch picker** for ambiguous
+> searches, all without opening the VA web UI.
 
 **This integration is a client — it does nothing on its own.** It requires a
 running [Video Assistant server](https://github.com/adocampo/video-assistant):
@@ -49,6 +49,16 @@ involved in the choice.
 - Screen without the feature (or with it disabled, or VA unreachable) → the
   tool fails and the assistant says so out loud, then falls back to playing
   the best candidate itself.
+
+## Live TV
+
+"Put channel 1 on" / "put Antena 3 on in the living room" goes through a
+`video_assistant__tv` tool: the channel name is matched loosely against the
+live TV channels configured on the VA server ("channel 1" finds "La 1") and
+played directly. "Put the TV on" with no channel plays the first one; if the
+name matches nothing, the assistant lists the channels it does have and
+offers them. Live TV never goes through the media search or the picker —
+those are for movies and series.
 
 ## Tested hardware
 
