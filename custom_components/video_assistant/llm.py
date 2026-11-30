@@ -32,7 +32,11 @@ from homeassistant.const import (
 )
 from homeassistant.core import HomeAssistant, State, callback
 from homeassistant.exceptions import HomeAssistantError, ServiceNotFound
-from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers import (
+    config_validation as cv,
+    device_registry as dr,
+    entity_registry as er,
+)
 from homeassistant.helpers.llm import (
     LLM_API_ASSIST,
     LLMContext,
@@ -51,6 +55,14 @@ _LOGGER = logging.getLogger(__name__)
 # aquí, este es el sitio obvio»
 _LIVE = (MediaPlayerState.PLAYING, MediaPlayerState.PAUSED,
          MediaPlayerState.BUFFERING)
+
+# el nombre de pantalla es opcional en todas las tools: sin él, la tool resola
+# sola la pantalla a la que se está hablando (ver _pick_player)
+_PLAYER_NAME = probatio.Optional(
+    "player_name",
+    description="Only when the user names a screen; omit to use the screen "
+                "the user is talking to",
+)
 
 # palabras que no definen un aparato: «la pantalla del panel» sigue
 # casando con «Pantalla Panel»
@@ -155,11 +167,47 @@ def _resume_target(entry: dict) -> dict | None:
     return None
 
 
+def _players_at_speaker(hass: HomeAssistant, llm_context: LLMContext,
+                        players: list[State]) -> list[State]:
+    """Los VA players de la habitación del aparato al que se está hablando.
+
+    Es el mismo truco que usa la música: «pon música» sin decir dónde suena
+    en el altavoz de la sala del satellite que oyó la orden. El aparato que
+    manda el audio llega como llm_context.device_id; su área (efectiva)
+    filtra a los players cuya entidad —o el dispositivo de la entidad, que
+    es el caso de VA, donde el área se pone en el aparato— vive en esa sala.
+    Sin device_id (MCP, UI) o sin área en algún lado, vacío."""
+    if not llm_context.device_id:
+        return []
+    dev_reg = dr.async_get(hass)
+    speaker = dev_reg.async_get(llm_context.device_id)
+    if speaker is None:
+        return []
+    area_id = dr.async_get_effective_area_id(hass, speaker)
+    if not area_id:
+        return []
+    ent_reg = er.async_get(hass)
+    out: list[State] = []
+    for s in players:
+        entry = ent_reg.async_get(s.entity_id)
+        if entry is None:
+            continue
+        own = entry.area_id
+        if own is None and entry.device_id:
+            if (dev := dev_reg.async_get(entry.device_id)):
+                own = dr.async_get_effective_area_id(hass, dev)
+        if own == area_id:
+            out.append(s)
+    return out
+
+
 def _pick_player(hass: HomeAssistant, llm_context: LLMContext,
                  args: dict[str, Any]) -> tuple[State | None, str | None]:
     """(estado, error): la entidad que pide la consulta, o un mensaje con las
-    candidatas para que el agente pregunte. Sin nombre elegido gana el único
-    que tiene vídeo vivo; si nada arde y solo hay un aparato, ese."""
+    candidatas para que el agente pregunte. Sin nombre elegido gana la sala a
+    la que se está hablando (como la música); si ahí no arde nada o no hay
+    sala, gana el único que tiene vídeo vivo; si nada arde y solo hay un
+    aparato, ese."""
     players = _va_players(hass, llm_context)
     if not players:
         return None, "no hay reproductores de Video Assistant expuestos"
@@ -177,6 +225,16 @@ def _pick_player(hass: HomeAssistant, llm_context: LLMContext,
                           + ", ".join(str(s.attributes.get(ATTR_FRIENDLY_NAME))
                                       for s in hits))
         return hits[0], None
+    here = _players_at_speaker(hass, llm_context, players)
+    if len(here) == 1:
+        return here[0], None
+    if len(here) > 1:
+        # varias pantallas en la misma sala: la que tenga vídeo vivo, y si
+        # ninguna, preguntar solo entre las de la sala
+        live_here = [s for s in here if s.state in _LIVE]
+        if len(live_here) == 1:
+            return live_here[0], None
+        players = here
     live = [s for s in players if s.state in _LIVE]
     if len(live) == 1:
         return live[0], None
@@ -217,8 +275,10 @@ class PickTool(Tool):
         "device plays it itself — for «busca Dune en el panel», «pon una peli "
         "de monstruos en el salón» when several candidates are plausible and "
         "the user did not say which one. With one clear match prefer playing "
-        "directly. Only screens that support it; if it fails, fall back to "
-        "searching and playing the best candidate yourself."
+        "directly. When the user does not name a screen, omit player_name: it "
+        "automatically goes to the screen the user is talking to. Only "
+        "screens that support it; if it fails, fall back to searching and "
+        "playing the best candidate yourself."
     )
     parameters = probatio.Schema(
         {
@@ -226,7 +286,7 @@ class PickTool(Tool):
                 "query",
                 description="What to search, as the user said it",
             ): cv.string,
-            probatio.Optional("player_name"): cv.string,
+            _PLAYER_NAME: cv.string,
         }
     )
     annotations = ToolAnnotations(open_world=False)
@@ -301,7 +361,7 @@ class ContinueTool(Tool):
                 description="'movie' or 'episode' — only when the user "
                             "specifies («la serie X», «la peli Y»)",
             ): cv.string,
-            probatio.Optional("player_name"): cv.string,
+            _PLAYER_NAME: cv.string,
         }
     )
     annotations = ToolAnnotations(open_world=False)
@@ -386,7 +446,7 @@ class SeekTool(Tool):
                 "position_seconds",
                 description="Absolute target position, in seconds",
             ): probatio.Coerce(int),
-            probatio.Optional("player_name"): cv.string,
+            _PLAYER_NAME: cv.string,
         }
     )
     annotations = ToolAnnotations(open_world=False)
@@ -445,7 +505,7 @@ class StopTool(Tool):
         "pausing when the user asks to stop/turn off the video."
     )
     parameters = probatio.Schema(
-        {probatio.Optional("player_name"): cv.string}
+        {_PLAYER_NAME: cv.string}
     )
     annotations = ToolAnnotations(open_world=False)
     integration = DOMAIN
