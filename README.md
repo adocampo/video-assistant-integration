@@ -26,6 +26,7 @@ command to the device.
 - [Naming for the voice](#naming-for-the-voice)
 - [Requirements & tested hardware](#requirements--tested-hardware)
 - [Documentation](#documentation)
+- [Changelog](CHANGELOG.md)
 
 ## How it fits
 
@@ -78,7 +79,15 @@ study screen"); leaving it out, the tools pick the screen you are talking to
 |---|---|
 | "continue watching **Dune**" | resumes from your saved position in the «continue watching» list |
 | "continue the series **The Ark**" | series matched by **show name**, not episode title |
-| "continue with what I left off" | resumes the most recent entry |
+| "continue with what I left off" | the whole list opens **on the screen** to tap one (touch displays); elsewhere it resumes the most recent entry |
+
+### Browse live TV
+
+| You say | What happens |
+|---|---|
+| "put the channels on {screen}" | a wall of channel logos **on the screen** — tap one to play it |
+| "what are they showing?" / "what's on the movie channels now?" | each channel with its **current program and hours** (EPG) |
+| "the sports ones" | filters the list by category or name |
 
 ### Control playback
 
@@ -211,6 +220,8 @@ Canonical recommendation: name by **role**:
 
 ## Documentation
 
+- [Changelog](CHANGELOG.md) — every version, with the semver policy this
+  project follows.
 - The [VA server README](https://github.com/adocampo/video-assistant#sources)
   covers sources (Plex / files / Dispatcharr), player profiles and
   transcoding.
