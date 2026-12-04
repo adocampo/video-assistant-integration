@@ -10,6 +10,7 @@ por su cuenta contra VA: el seek real lo da el proxy con start=).
 """
 from __future__ import annotations
 
+import json
 import logging
 import unicodedata
 from typing import Any, override
@@ -263,6 +264,56 @@ def _player_json(hass: HomeAssistant, pid: int) -> dict | None:
     return None
 
 
+# El picker como add-on: github.com/adocampo/techo5-vass. La acción de
+# comandos de add-ons es hermana del picker nativo del firmware —
+# esphome.<slug>_show_pick → esphome.<slug>_addon_command — y es el futuro:
+# la feature nativa fue rechazada aguas arriba, el add-on es la vía viva.
+_VASS_ADDON = "techo5-vass"
+
+
+def _addon_service(player: dict) -> str | None:
+    """La acción addon_command de la pantalla si es un TECHO5 de ESPHome."""
+    svc = str(player.get("pick_service") or "")
+    if svc.startswith("esphome.") and svc.endswith("_show_pick"):
+        return svc[:-len("_show_pick")] + "_addon_command"
+    return None
+
+
+async def _vass_try(hass: HomeAssistant, llm_context: LLMContext,
+                    player: dict | None, command: str,
+                    args: dict | None = None):
+    """Llama a techo5-vass en la pantalla. El addón contesta al momento (la
+    lista se monta después, en su página) — holgado dentro de los 4 s que la
+    acción le da.
+
+    Devuelve None si la pantalla no habla add-ons o no tiene el addón
+    instalado: la llamada anterior (el picker del firmware) sigue valiendo.
+    Si no, (ok, texto): la respuesta del addón — ok dice si aceptó, y con
+    ok falsa el texto es su motivo, que es noticia para el usuario, no
+    motivo para probar la vía vieja."""
+    service = _addon_service(player or {})
+    if not service:
+        return None
+    domain, _, svc = service.partition(".")
+    try:
+        resp = await hass.services.async_call(
+            domain, svc,
+            {"addon": _VASS_ADDON, "command": command,
+             "args": json.dumps(args) if args else ""},
+            blocking=True, return_response=True,
+            context=llm_context.context,
+        )
+        text = str((resp or {}).get("text")
+                   or (resp or {}).get("response", {}).get("text") or "")
+        return True, text
+    except ServiceNotFound:
+        return None      # pantalla sin sistema de add-ons: que hable el firmware
+    except HomeAssistantError as err:
+        if "not running" in str(err):
+            return None  # el addón no está instalado en esta pantalla
+        return False, str(err)
+
+
 class TVTool(Tool):
     """«Pon la 1»: canal de televisión en directo (IPTV)."""
 
@@ -379,6 +430,18 @@ class PickTool(Tool):
                 "success": False,
                 "error": "esa pantalla no admite elegir con el dedo; busca "
                          "y reproduce tú el mejor candidato"})
+        tried = await _vass_try(hass, llm_context, player, "pick",
+                                {"query": str(args["query"])})
+        if tried is not None:
+            ok, text = tried
+            if not ok:
+                return ToolResult(data={"success": False, "error": text})
+            return ToolResult(data={
+                "success": True,
+                "player": state.attributes.get(ATTR_FRIENDLY_NAME),
+                "instruction": "Di que la lista está subiendo a la pantalla "
+                               "y que el usuario toque la que quiera; no "
+                               "elijas tú."})
         domain, _, svc = str(service).partition(".")
         try:
             resp = await hass.services.async_call(
@@ -502,8 +565,26 @@ class ChannelsTool(Tool):
             except VAError:
                 pass  # si VA no contesta, se intenta la pantalla de todas formas
 
+        now = args.get("now") in (True, "true", "True")
+        cargs = {}
+        if word:
+            cargs["word"] = word
+        if now:
+            cargs["now"] = True
+        tried = await _vass_try(hass, llm_context, player, "channels",
+                                cargs or None)
+        if tried is not None:
+            ok, text = tried
+            if not ok:
+                return ToolResult(data={"success": False, "error": text})
+            return ToolResult(data={
+                "success": True,
+                "player": state.attributes.get(ATTR_FRIENDLY_NAME),
+                "instruction": "Di que la lista de canales está en la pantalla "
+                               "y que toque el que quiera (deslizando se ven "
+                               "más); no elijas tú."})
         domain, _, svc = str(service).partition(".")
-        q = ("tvnow:" if args.get("now") in (True, "true", "True") else "tv:") + word
+        q = ("tvnow:" if now else "tv:") + word
         try:
             resp = await hass.services.async_call(
                 domain, svc, {"q": q},
@@ -594,6 +675,19 @@ class ContinueTool(Tool):
             player = _player_json(hass, int(pid)) if pid is not None else None
             service = (player or {}).get("pick_service")
             if service:
+                tried = await _vass_try(hass, llm_context, player, "cont")
+                if tried is not None:
+                    ok, text = tried
+                    if not ok:
+                        return ToolResult(data={"success": False,
+                                                "error": text})
+                    return ToolResult(data={
+                        "success": True,
+                        "player": state.attributes.get(ATTR_FRIENDLY_NAME),
+                        "instruction": "Di que «Seguir viendo» está en la "
+                                       "pantalla y que toque lo que quiera; "
+                                       "cada cosa sigue donde la dejó. No "
+                                       "elijas tú."})
                 domain, _, svc = str(service).partition(".")
                 try:
                     resp = await hass.services.async_call(

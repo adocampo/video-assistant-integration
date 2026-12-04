@@ -14,6 +14,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 Every release bumps `manifest.json`, gets an entry here, and is tagged on
 GitHub (`vX.Y.Z`) — the tag is what the HA Marketplace downloads.
 
+## [0.6.0] - 2026-12-04
+
+### Added
+- The touch lists now go through the **techo5-vass** add-on when the screen
+  has it: `video_assistant__pick`, `video_assistant__channels` and
+  `video_assistant__continue_watching` (without a title) call
+  `esphome.<slug>_addon_command` with `addon: techo5-vass`, the add-on draws
+  the list on its own page, and a tap plays through the ordinary
+  `/api/play` path. Screens without the add-on keep the firmware's native
+  picker (`show_pick`) exactly as before; when the add-on is there but
+  says no (not configured yet, say), its reason reaches the assistant
+  instead of vanishing into a fallback.
+
 ## [0.5.5] - 2026-12-01
 
 ### Added
